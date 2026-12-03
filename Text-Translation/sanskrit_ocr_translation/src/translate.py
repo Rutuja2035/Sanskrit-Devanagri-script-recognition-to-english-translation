@@ -206,12 +206,13 @@ class SanskritToEnglishTranslator:
                     "match_type": "exact"
                 }
 
-        # 2. Partial Match in Corpus (Substring match)
+        # 2. Partial Match in Corpus (Substring match with length-ratio guard)
         best_match_key = None
         for key in self.corpus_dict.keys():
             k_norm = self._strip_punct(key)
             if len(k_norm) > 4 and len(normalized_in) > 4:
-                if (normalized_in in k_norm) or (k_norm in normalized_in):
+                len_ratio = min(len(k_norm), len(normalized_in)) / max(len(k_norm), len(normalized_in))
+                if len_ratio >= 0.70 and ((normalized_in in k_norm) or (k_norm in normalized_in)):
                     if best_match_key is None or len(key) > len(best_match_key):
                         best_match_key = key
                         
@@ -223,18 +224,22 @@ class SanskritToEnglishTranslator:
                 "match_type": "partial"
             }
 
-        # 3. Token-Overlap Match (Jaccard similarity >= 0.5)
+        # 3. Token-Overlap Match (Jaccard similarity >= 0.50 with length-ratio guard)
         in_tokens = set(normalized_in.split())
         if len(in_tokens) >= 2:
             best_overlap = 0.0
             best_token_key = None
             for key, val in self.corpus_dict.items():
-                k_tokens = set(self._strip_punct(key).split())
+                k_norm = self._strip_punct(key)
+                k_tokens = set(k_norm.split())
                 if not k_tokens:
+                    continue
+                len_ratio = min(len(k_norm), len(normalized_in)) / max(len(k_norm), len(normalized_in))
+                if len_ratio < 0.60:
                     continue
                 intersection = in_tokens.intersection(k_tokens)
                 overlap = len(intersection) / float(len(in_tokens.union(k_tokens)))
-                if overlap >= 0.4 and overlap > best_overlap:
+                if overlap >= 0.50 and overlap > best_overlap:
                     best_overlap = overlap
                     best_token_key = key
             if best_token_key:
@@ -265,7 +270,33 @@ class SanskritToEnglishTranslator:
                 "similarity": round(best_sim, 3)
             }
 
-        # 4. Neural MT Tier 1: Google Translate
+        # 4. Neural MT Tier 1: Direct Google Neural Endpoint (client=gtx)
+        try:
+            import urllib.parse
+            import urllib.request
+            params = urllib.parse.urlencode({
+                "client": "gtx",
+                "sl": "sa",
+                "tl": "en",
+                "dt": "t",
+                "q": cleaned_sanskrit,
+            })
+            url = f"https://translate.googleapis.com/translate_a/single?{params}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                translated = "".join(seg[0] for seg in data[0] if seg and seg[0]) if data and data[0] else ""
+                if translated and translated.strip().lower() != cleaned_sanskrit.strip().lower():
+                    return {
+                        "cleaned_sanskrit": cleaned_sanskrit,
+                        "english": translated.strip(),
+                        "source": "Neural MT (Google Translate)",
+                        "match_type": "neural"
+                    }
+        except Exception:
+            pass
+
+        # 4B. Neural MT Tier 1B: deep_translator Google fallback
         if GoogleTranslator is not None:
             try:
                 translator = GoogleTranslator(source='sa', target='en')
