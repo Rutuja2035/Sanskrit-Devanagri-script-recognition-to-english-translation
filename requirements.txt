@@ -1,3 +1,4 @@
+
 # Core Framework & UI
 streamlit>=1.30.0
 Pillow>=9.0.0
@@ -6,6 +7,7 @@ opencv-python-headless>=4.8.0
 python-dotenv>=1.0.0
 fpdf2>=2.7.0
 requests>=2.31.0
+pandas
 
 # Deep Learning & OCR Engines
 paddleocr>=3.0.0
@@ -19,3 +21,8 @@ indic-transliteration>=2.3.0
 indic-nlp-library>=0.90
 sanskrit_parser>=0.2.0
 sanskrit-util>=0.1.0
+
+# Evaluation Metrics
+jiwer
+sacrebleu
+
