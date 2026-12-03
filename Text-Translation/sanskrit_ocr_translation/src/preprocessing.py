@@ -753,7 +753,7 @@ def preflight_image_enhancement(
         q4 = float(np.mean(gray[h_mid:, w_mid:]))
         quad_std = float(np.std([q1, q2, q3, q4]))
         if quad_std > 18.0:
-            processed = flat_field_correction(processed, kernel_ratio=0.35)
+            processed = flat_field_correction(processed, kernel_size=51)
             gray = cv2.cvtColor(processed, cv2.COLOR_BGR2GRAY)
 
     # 3. Super-resolution / Upscaling for small crops or low-resolution lines
