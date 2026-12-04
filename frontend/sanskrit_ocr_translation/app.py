@@ -145,9 +145,9 @@ with st.sidebar:
     
     latency_mode = st.radio(
         "⚡ Latency / Inference Mode",
-        ["Real-Time Fast (1.5s - 2.5s)", "Deep Precision Two-Pass (3s - 4.5s)"],
-        index=1,
-        help="Deep Precision mode activates multi-view Test-Time Augmentation (TTA) and Pass 2 adaptive illumination."
+        ["Real-Time Fast (Recommended on Cloud CPU)", "Deep Precision Two-Pass (Slower on CPU)"],
+        index=0,
+        help="Real-Time Fast runs a single optimized pass. Deep Precision activates multi-view Test-Time Augmentation (TTA) and Pass 2 adaptive illumination."
     )
     is_fast_mode = "Real-Time" in latency_mode
 
@@ -238,6 +238,11 @@ uploaded_file = st.file_uploader("Upload Sanskrit Document (Palm-leaf, handwritt
 
 if uploaded_file is not None:
     image = Image.open(uploaded_file)
+    # Downscale oversized smartphone photos (>1600px) so Cloud CPU stays fast without losing character detail
+    max_dim = max(image.size)
+    if max_dim > 1600:
+        scale = 1600.0 / max_dim
+        image = image.resize((int(image.width * scale), int(image.height * scale)), Image.Resampling.LANCZOS)
     
     col1, col2 = st.columns(2)
     with col1:
@@ -258,50 +263,64 @@ if uploaded_file is not None:
     with col_btn:
         run_button = st.button("🚀 Run OCR & Translation", type="primary", use_container_width=True)
 
-    if run_button or st.session_state.get('auto_run', False):
-        st.session_state['auto_run'] = True
+    cache_key = (
+        uploaded_file.name,
+        uploaded_file.size,
+        latency_mode,
+        domain_profile,
+        enable_lexical_correction,
+        use_hf_api,
+    )
+    cached = st.session_state.get("ocr_cache")
 
-        # OCR Execution
-        st.markdown('<div class="section-header">🔍 Sanskrit Recognition Output</div>', unsafe_allow_html=True)
-        ocr_start = time.time()
-        with st.spinner("Recognizing Devanagari script via PP-OCRv5 + SanskritCRNN..."):
-            # Multi-view evaluation: evaluate both native capture and enhanced preprocessed view
-            raw_text_orig = perform_ocr(
-                image,
-                high_accuracy_mode=(not is_fast_mode),
-                enable_corpus_alignment=enable_lexical_correction
-            )
-            raw_text_proc = ""
-            if processed_image is not None:
-                raw_text_proc = perform_ocr(
-                    processed_image,
+    if run_button or (cached and cached.get("key") == cache_key):
+        if cached and cached.get("key") == cache_key and not run_button:
+            cleaned_text = cached["cleaned_text"]
+            translation = cached["translation"]
+            ocr_duration = cached["ocr_duration"]
+            trans_duration = cached["trans_duration"]
+        else:
+            # OCR Execution
+            ocr_start = time.time()
+            with st.spinner("Recognizing Devanagari script via PP-OCRv5 + SanskritCRNN..."):
+                target_img = processed_image if processed_image is not None else image
+                raw_text = perform_ocr(
+                    target_img,
                     high_accuracy_mode=(not is_fast_mode),
                     enable_corpus_alignment=enable_lexical_correction
                 )
-            
-            # Select the more complete recognition candidate
-            orig_len = len(raw_text_orig.strip())
-            proc_len = len(raw_text_proc.strip())
-            if not orig_len and proc_len:
-                raw_text = raw_text_proc
-            elif proc_len >= orig_len and proc_len > 0:
-                raw_text = raw_text_proc
-            else:
-                raw_text = raw_text_orig if orig_len else raw_text_proc
+                # Only run original image fallback if processed view yielded nothing or Deep Precision is enabled
+                if (not raw_text.strip() or not is_fast_mode) and processed_image is not None:
+                    raw_text_orig = perform_ocr(
+                        image,
+                        high_accuracy_mode=(not is_fast_mode),
+                        enable_corpus_alignment=enable_lexical_correction
+                    )
+                    if len(raw_text_orig.strip()) > len(raw_text.strip()):
+                        raw_text = raw_text_orig
 
-            cleaned_text = clean_ocr_text(raw_text)
-        ocr_duration = time.time() - ocr_start
+                cleaned_text = clean_ocr_text(raw_text)
+            ocr_duration = time.time() - ocr_start
 
+            # Translation Execution
+            trans_start = time.time()
+            with st.spinner("Translating via Sanskrit Hybrid MT..."):
+                effective_token = hf_token_input if use_hf_api and hf_token_input else None
+                translation = translate_sanskrit_to_english(cleaned_text, hf_token=effective_token)
+            trans_duration = time.time() - trans_start
+
+            st.session_state["ocr_cache"] = {
+                "key": cache_key,
+                "cleaned_text": cleaned_text,
+                "translation": translation,
+                "ocr_duration": ocr_duration,
+                "trans_duration": trans_duration,
+            }
+
+        st.markdown('<div class="section-header">🔍 Sanskrit Recognition Output</div>', unsafe_allow_html=True)
         st.markdown(f'<div class="glass-card"><div class="sanskrit-text">{cleaned_text if cleaned_text else "No Sanskrit text detected. Please inspect image quality or select a different domain profile."}</div></div>', unsafe_allow_html=True)
 
-        # Translation Execution
         st.markdown('<div class="section-header">🌐 English Translation</div>', unsafe_allow_html=True)
-        trans_start = time.time()
-        with st.spinner("Translating via Sanskrit Hybrid MT..."):
-            effective_token = hf_token_input if use_hf_api and hf_token_input else None
-            translation = translate_sanskrit_to_english(cleaned_text, hf_token=effective_token)
-        trans_duration = time.time() - trans_start
-
         st.markdown(f'<div class="glass-card"><div class="english-text">{translation if translation else "Translation unavailable."}</div></div>', unsafe_allow_html=True)
 
         # Performance Metrics
